@@ -16,8 +16,7 @@
   (список, промежуточная таблица 3/1/0, добавление фото, удаление);
 - `storage.py` — хранилище: GitHub contents API (`GH_TOKEN` + `DATA_REPO`)
   либо локальная папка `data/` (если секретов нет);
-- `generate_seed.py` — обновляет `seed_teams.json` (команды) и `seed_players.json`
-  (игроки с позициями — для страницы «Составы») из `football.db`;
+- `generate_seed.py` — обновляет `seed_teams.json` (команды) из `football.db`;
 - `tests/` — смоук-тесты (`AppTest`), запуск: `../.venv/bin/python3 tests/test_app.py`.
 
 ## Локальный запуск

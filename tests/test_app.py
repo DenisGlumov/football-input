@@ -20,7 +20,6 @@ DATA = os.path.join(ROOT, "data")
 DRAFT = os.path.join(DATA, "draft.json")
 WRAPPER_INPUT = os.path.join(ROOT, "tests", "wrapper_input.py")
 WRAPPER_MATCHES = os.path.join(ROOT, "tests", "wrapper_matches.py")
-WRAPPER_SQUADS = os.path.join(ROOT, "tests", "wrapper_squads.py")
 
 
 def fresh():
@@ -185,25 +184,10 @@ def test_matches_page_delete():
     print("5. страница «Матчи сезона», таблица, удаление: OK")
 
 
-def test_squads_page():
-    fresh()
-    at = app(WRAPPER_SQUADS)
-    assert not at.exception, at.exception
-    assert len(at.selectbox) == 1, "нет селекта сборной"
-    texts = " ".join(m.value for m in at.markdown)
-    assert "ВРТ" in texts, "секции позиций не отрисованы"
-    at.selectbox(key="sq_team").select("Дания").run()
-    assert not at.exception, at.exception
-    names = " ".join(m.value for m in at.markdown)
-    assert "Серенсен" in names, "игроки Дании не показаны"
-    print("6. страница «Составы»: OK")
-
-
 if __name__ == "__main__":
     test_storage_and_compress()
     test_password_gate()
     test_input_flow()
     test_pens_new_team_validation()
     test_matches_page_delete()
-    test_squads_page()
     print("\nВсе тесты прошли.")

@@ -34,7 +34,6 @@ st.set_page_config(page_title="Футбол — ввод матчей", page_ico
                    layout="centered")
 
 KINDS = ("группа", "кубок", "ЛЧ", "переходной")
-POSITIONS = ("ВРТ", "ЗАЩ", "ПЗ", "НАП")
 STAGES = ("", "1/8", "1/4", "1/2", "финал", "матч за 3-е место",
           "раунд 1", "раунд 2", "раунд 3",
           "группа 1", "группа 2", "группа 3", "группа 4")
@@ -61,16 +60,6 @@ def teams_list():
                         "seed_teams.json")
     with open(path, encoding="utf-8") as f:
         return json.load(f)
-
-
-@st.cache_resource
-def players_map():
-    """{команда: [(имя, позиция), …]} из seed_players.json."""
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                        "seed_players.json")
-    with open(path, encoding="utf-8") as f:
-        return {team: [tuple(p) for p in plist]
-                for team, plist in json.load(f).items()}
 
 
 @st.cache_data(ttl=30)
@@ -393,25 +382,6 @@ def page_matches():
         match_card(m, draft)
 
 
-# ---------- страница «Составы» ----------
-
-def page_squads():
-    st.header("Составы сборных")
-    st.caption("Все игроки базы по командам и позициям. Игроки нового сезона "
-               "появятся здесь после внесения сезона и пересборки базы.")
-    squads = players_map()
-    if not squads:
-        st.info("seed_players.json пуст — запусти generate_seed.py.")
-        return
-    team = st.selectbox("Сборная", sorted(squads), key="sq_team")
-    st.caption(f"Игроков в базе: {len(squads[team])}")
-    for pos, label in (("ВРТ", "🧤 ВРТ"), ("ЗАЩ", "🛡️ ЗАЩ"),
-                       ("ПЗ", "🎯 ПЗ"), ("НАП", "⚽ НАП")):
-        names = [n for n, p in squads[team] if p == pos]
-        if names:
-            st.markdown(f"**{label} ({len(names)}):** " + ", ".join(names))
-
-
 def main():
     check_password()
     pg = st.navigation([
@@ -419,7 +389,6 @@ def main():
                 url_path="input", default=True),
         st.Page(page_matches, title="Матчи сезона", icon="📋",
                 url_path="matches"),
-        st.Page(page_squads, title="Составы", icon="👥", url_path="squads"),
     ])
     pg.run()
 
