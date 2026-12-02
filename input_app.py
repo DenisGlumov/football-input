@@ -171,9 +171,10 @@ def page_input():
     if flash:
         st.success(flash)
     st.header("Ввод матча")
-    st.caption("Счёт и фото — вручную; голы/пасы/рейтинги разбираются с фото "
-               "позже. Слева всегда команда Дениса (как в базе), порядок "
-               "в игре не важен.")
+    st.caption("Статистика (голы/пасы/рейтинги) разбирается с фото позже. "
+               "На скрине протокола команды могут стоять в любом порядке — "
+               "верьте выбору в форме, не скрину: в базе команда Дениса "
+               "всегда первая.")
 
     draft = load_draft()
     seasons = sorted({m["season"] for m in draft["matches"]})
@@ -206,8 +207,8 @@ def page_input():
     st.selectbox("Тип турнира", KINDS, key="in_kind",
                  disabled=bool(tour_existing), index=KINDS.index(kind))
 
-    t1 = team_select("Команда Дениса (слева)", "in_t1")
-    t2 = team_select("Команда Димы (справа)", "in_t2")
+    t1 = team_select("Команда Дениса", "in_t1")
+    t2 = team_select("Команда Димы", "in_t2")
 
     c1, c2 = st.columns(2)
     g1 = int(c1.number_input("Голы Дениса", 0, 50, key="in_g1"))
