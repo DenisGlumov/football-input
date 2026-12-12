@@ -92,23 +92,28 @@ def test_input_flow():
     assert not at.exception, at.exception
     at.selectbox(key="in_season").select("＋ новый сезон").run()
     at.text_input(key="in_season_new").set_value("24 сезон")
-    at.text_input(key="in_tour_new").set_value("Группа A 1")
+    at.text_input(key="in_tour_new").set_value("Лига чемпионов")
+    at.selectbox(key="in_kind").select("ЛЧ").run()
     at.selectbox(key="in_t1").select("Дания")
     at.selectbox(key="in_t2").select("Норвегия")
     at.number_input(key="in_g1").set_value(3)
     at.number_input(key="in_g2").set_value(2)
+    # группа выбирается явно; по умолчанию — «группа A»
+    at.selectbox(key="in_stage").select("группа B").run()
     at.button(key="btn_save").click().run()
     assert not at.exception, at.exception
     draft = json.load(open(DRAFT, encoding="utf-8"))
     assert len(draft["matches"]) == 1
     m = draft["matches"][0]
-    assert m["season"] == "24 сезон" and m["tournament"] == "Группа A 1"
+    assert m["season"] == "24 сезон" and m["tournament"] == "Лига чемпионов"
+    assert m["kind"] == "ЛЧ", "тип турнира читается из виджета"
     assert m["t1"] == "Дания" and m["t2"] == "Норвегия"
     assert m["g1"] == 3 and m["g2"] == 2
-    assert m["итог"] is None and m["pens1"] is None and m["stage"] is None
+    assert m["итог"] is None and m["pens1"] is None
+    assert m["stage"] == "группа B", "выбранная группа сохраняется"
     assert m["photos"] == []
     assert len(at.success) == 1, at.success
-    print("3. ввод матча (новый сезон/турнир): OK")
+    print("3. ввод матча (новый сезон/турнир, группа): OK")
 
 
 def test_pens_new_team_validation():
@@ -184,10 +189,44 @@ def test_matches_page_delete():
     print("5. страница «Матчи сезона», таблица, удаление: OK")
 
 
+def test_standings_by_group():
+    ia = fresh()
+
+    def m(mid, stage, t1, t2, g1, g2, created):
+        return {"id": mid, "created_at": created, "season": "24 сезон",
+                "tournament": "Лига чемпионов", "kind": "ЛЧ", "stage": stage,
+                "t1": t1, "t2": t2, "g1": g1, "g2": g2, "итог": None,
+                "pens1": None, "pens2": None, "note": None, "photos": []}
+
+    seed_draft(ia, [
+        m("g1", "группа A", "Дания", "Норвегия", 2, 1, "2026-12-02T10:00:00"),
+        m("g2", "группа A", "Дания", "Шотландия", 1, 1, "2026-12-02T10:10:00"),
+        m("g3", "группа B", "Норвегия", "Шотландия", 3, 0, "2026-12-02T10:20:00"),
+        m("p1", "1/2", "Дания", "Норвегия", 2, 2, "2026-12-02T11:00:00"),
+    ])
+    at = app(WRAPPER_MATCHES)
+    assert not at.exception, at.exception
+    # две таблицы — по группам; полуфинал в таблицы не попал
+    assert len(at.dataframe) == 2, len(at.dataframe)
+    assert [s.value for s in at.subheader] == ["группа A", "группа B"]
+    df_a = at.dataframe[0].value
+    pts = dict(zip(df_a["Команда"], df_a["Очки"]))
+    assert pts == {"Дания": 4, "Шотландия": 1, "Норвегия": 0}, pts
+    df_b = at.dataframe[1].value
+    pts_b = dict(zip(df_b["Команда"], df_b["Очки"]))
+    assert pts_b == {"Норвегия": 3, "Шотландия": 0}, pts_b
+    # карточки — все 4 матча, включая полуфинал
+    assert len(at.expander) == 4, [e.label for e in at.expander]
+    assert any("1/2" in e.label or "Дания 2:2" in e.label
+               for e in at.expander)
+    print("6. таблицы по группам, плей-офф отдельно: OK")
+
+
 if __name__ == "__main__":
     test_storage_and_compress()
     test_password_gate()
     test_input_flow()
     test_pens_new_team_validation()
     test_matches_page_delete()
+    test_standings_by_group()
     print("\nВсе тесты прошли.")

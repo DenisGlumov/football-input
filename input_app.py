@@ -12,6 +12,7 @@
 Локальный запуск:
   ../.venv/bin/streamlit run input_app.py --server.port 8502
 """
+import hashlib
 import io
 import json
 import os
@@ -37,6 +38,10 @@ KINDS = ("группа", "кубок", "ЛЧ", "переходной")
 STAGES = ("", "1/8", "1/4", "1/2", "финал", "матч за 3-е место",
           "раунд 1", "раунд 2", "раунд 3",
           "группа 1", "группа 2", "группа 3", "группа 4")
+# Для «группа»/«ЛЧ»: буквы групп (как в базе: stage="группа A") + плей-офф.
+GROUP_LETTERS = ("A", "B", "C", "D", "E", "F", "G", "H")
+GROUP_STAGES = tuple(f"группа {g}" for g in GROUP_LETTERS)
+PLAYOFF_STAGES = ("1/8", "1/4", "1/2", "финал", "матч за 3-е место")
 STAGE_OTHER = "другая…"
 PHOTO_TYPES = ["jpg", "jpeg", "png", "webp", "heic", "heif"]
 MAX_SIDE = 1600  # длинная сторона сжатого фото, px
@@ -93,6 +98,12 @@ def app_password():
     return pwd or os.environ.get("APP_PASSWORD")
 
 
+def auth_token():
+    """Токен входа из пароля — живёт в ссылке и переживает обновление."""
+    pwd = app_password() or ""
+    return hashlib.sha256(("football-input:" + pwd).encode()).hexdigest()[:16]
+
+
 def check_password():
     if st.session_state.get("auth_ok"):
         return
@@ -101,11 +112,17 @@ def check_password():
         st.error("Не задан APP_PASSWORD — добавьте его в secrets "
                  "(локально — .streamlit/secrets.toml).")
         st.stop()
+    # Вход по токену в ссылке (?k=…): после первого входа ссылка остаётся
+    # с токеном, и обновление страницы/переподключение больше не просят пароль.
+    if st.query_params.get("k") == auth_token():
+        st.session_state.auth_ok = True
+        return
     st.markdown("Введите пароль для доступа к черновику матчей.")
     entered = st.text_input("Пароль", type="password", key="pwd_input")
     if st.button("Войти", type="primary", key="btn_login"):
         if entered == pwd:
             st.session_state.auth_ok = True
+            st.query_params["k"] = auth_token()
             st.rerun()
         else:
             st.error("Неверный пароль")
@@ -136,7 +153,19 @@ def team_select(label, key):
     return sel
 
 
-def stage_input():
+def stage_input(kind):
+    """Стадия/группа. Для «группа» и «ЛЧ» — выбор группы (A–H, как в базе)
+    или раунда плей-офф; для «кубок» и «переходной» — прежний список."""
+    if kind in ("группа", "ЛЧ"):
+        sel = st.selectbox(
+            "Группа или стадия плей-офф",
+            list(GROUP_STAGES) + list(PLAYOFF_STAGES) + [STAGE_OTHER],
+            key="in_stage", help="Групповой матч — выберите его группу "
+            "(«группа A», «группа B»…); плей-офф — раунд (1/2, финал…).")
+        if sel == STAGE_OTHER:
+            return st.text_input("Стадия (свой вариант)",
+                                 key="in_stage_new").strip() or None
+        return sel
     sel = st.selectbox("Стадия (кубки и плей-офф)", list(STAGES) + [STAGE_OTHER],
                        key="in_stage",
                        format_func=lambda s: s or "— (группа)")
@@ -204,8 +233,11 @@ def page_input():
     if tour_existing:  # тип существующего турнира — фиксированный
         kind = next((m["kind"] for m in draft["matches"]
                      if m["tournament"] == tour_existing), KINDS[0])
-    st.selectbox("Тип турнира", KINDS, key="in_kind",
-                 disabled=bool(tour_existing), index=KINDS.index(kind))
+    kind_sel = st.selectbox("Тип турнира", KINDS, key="in_kind",
+                            disabled=bool(tour_existing),
+                            index=KINDS.index(kind))
+    if not tour_existing:
+        kind = kind_sel  # для нового турнира тип выбирает пользователь
 
     t1 = team_select("Команда Дениса", "in_t1")
     t2 = team_select("Команда Димы", "in_t2")
@@ -215,7 +247,7 @@ def page_input():
     g2 = int(c2.number_input("Голы Димы", 0, 50, key="in_g2"))
 
     итог, pens1, pens2 = pens_input(g1, g2)
-    stage = stage_input()
+    stage = stage_input(kind)
     note = st.text_area(
         "Примечание (можно бросить текстом: «голы: Холанд, Сульшер — автогол»)",
         key="in_note").strip() or None
@@ -245,26 +277,34 @@ def page_input():
             return
         mid = uuid.uuid4().hex[:8]
         photos = []
-        for i, up in enumerate(uploads or [], 1):
-            try:
-                data = compress_photo(up)
-            except Exception as e:
-                st.error(f"Не удалось обработать фото {up.name}: {e}")
-                return
-            path = f"photos/{mid}_{i}.jpg"
-            storage().put_photo(path, data)
-            photos.append(path)
-        draft["matches"].append({
-            "id": mid,
-            "created_at": datetime.now().isoformat(timespec="seconds"),
-            "season": season, "tournament": tournament, "kind": kind,
-            "stage": stage, "t1": t1, "t2": t2, "g1": g1, "g2": g2,
-            "итог": итог, "pens1": pens1, "pens2": pens2,
-            "note": note, "photos": photos,
-        })
-        save_and_invalidate(draft)
+        try:
+            with st.spinner("Сохраняю…"):
+                for i, up in enumerate(uploads or [], 1):
+                    try:
+                        data = compress_photo(up)
+                    except Exception as e:
+                        st.error(f"Не удалось обработать фото {up.name}: {e}")
+                        return
+                    path = f"photos/{mid}_{i}.jpg"
+                    storage().put_photo(path, data)
+                    photos.append(path)
+                draft["matches"].append({
+                    "id": mid,
+                    "created_at": datetime.now().isoformat(timespec="seconds"),
+                    "season": season, "tournament": tournament, "kind": kind,
+                    "stage": stage, "t1": t1, "t2": t2, "g1": g1, "g2": g2,
+                    "итог": итог, "pens1": pens1, "pens2": pens2,
+                    "note": note, "photos": photos,
+                })
+                save_and_invalidate(draft)
+        except Exception as e:
+            st.error(f"Не удалось сохранить (проверьте интернет и "
+                     f"повторите): {e}")
+            return
+        st.toast(f"Сохранено: {t1} {g1}:{g2} {t2}", icon="✅")
         st.session_state["flash"] = (
             f"Сохранено: {t1} {g1}:{g2} {t2}"
+            + (f" · {stage}" if stage else "")
             + (f" · фото: {len(photos)}" if photos else " · без фото"))
         for k in [k for k in st.session_state if k.startswith("in_")]:
             del st.session_state[k]
@@ -338,11 +378,20 @@ def match_card(m, draft):
             if not new_up:
                 st.warning("Сначала выберите фото")
             else:
-                for i, up in enumerate(new_up, len(m["photos"]) + 1):
-                    path = f"photos/{m['id']}_{i}.jpg"
-                    storage().put_photo(path, compress_photo(up))
-                    m["photos"].append(path)
-                save_and_invalidate(draft)
+                try:
+                    with st.spinner("Сохраняю фото…"):
+                        for i, up in enumerate(new_up, len(m["photos"]) + 1):
+                            path = f"photos/{m['id']}_{i}.jpg"
+                            storage().put_photo(path, compress_photo(up))
+                            m["photos"].append(path)
+                        save_and_invalidate(draft)
+                except Exception as e:
+                    st.error(f"Не удалось сохранить фото: {e}")
+                    return
+                st.toast(f"Фото добавлено: {len(new_up)} шт.", icon="✅")
+                st.session_state["flash"] = (f"Фото добавлено к матчу "
+                                             f"{m['t1']} {m['g1']}:{m['g2']} "
+                                             f"{m['t2']}: {len(new_up)} шт.")
                 st.rerun()
         st.divider()
         st.markdown("**Удалить матч**")
@@ -356,6 +405,27 @@ def match_card(m, draft):
             st.session_state["flash"] = (f"Матч удалён: {m['t1']} "
                                          f"{m['g1']}:{m['g2']} {m['t2']}")
             st.rerun()
+
+
+def show_standings(sel, kind):
+    """Таблица(ы): для «группа»/«ЛЧ» — по каждой группе отдельно;
+    матчи плей-офф в таблицы не попадают (видны карточками ниже)."""
+    if kind not in ("группа", "ЛЧ"):
+        return
+    playoff = [m for m in sel if m.get("stage") in PLAYOFF_STAGES]
+    group_ms = [m for m in sel if m not in playoff]
+    by_group = {}
+    for m in group_ms:
+        by_group.setdefault(m.get("stage"), []).append(m)
+    if len(by_group) <= 1 and None in by_group:  # группы ещё не размечены
+        if group_ms:
+            st.dataframe(standings_table(group_ms), hide_index=True,
+                         width="stretch")
+        return
+    for stage in sorted(by_group, key=lambda s: (s is None, s or "")):
+        st.subheader(stage or "Без группы")
+        st.dataframe(standings_table(by_group[stage]), hide_index=True,
+                     width="stretch")
 
 
 def page_matches():
@@ -376,8 +446,7 @@ def page_matches():
     sel = [m for m in tour_matches if m["tournament"] == tournament]
     kind = sel[0]["kind"]
     st.caption(f"Тип: {kind} · матчей: {len(sel)}")
-    if kind == "группа":
-        st.dataframe(standings_table(sel), hide_index=True, width="stretch")
+    show_standings(sel, kind)
     st.divider()
     for m in reversed(sel):  # свежие сверху
         match_card(m, draft)
